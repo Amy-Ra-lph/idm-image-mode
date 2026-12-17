@@ -169,6 +169,8 @@ cmd_repair() {
     fi
 
     SEAUDIT_CHANGES=0
+    local repair_start_ts
+    repair_start_ts=$(date "+%m/%d/%Y %H:%M:%S")
 
     echo "LAYER 1: Policy Modules"
     seaudit_load_policy_modules "$dry_run"
@@ -191,7 +193,7 @@ cmd_repair() {
         echo "Running post-repair validation..."
         echo ""
         SEAUDIT_RC=0
-        seaudit_validate ""
+        seaudit_validate "" "$repair_start_ts"
         case $SEAUDIT_RC in
             0) echo "POST-REPAIR: All checks pass" ;;
             *) echo "POST-REPAIR: Issues remain (rc=$SEAUDIT_RC)" ;;

@@ -375,6 +375,94 @@ test_non_ostree_exits_clean() {
 }
 test_non_ostree_exits_clean
 
+# Test 9: grep -c on ausearch with no AVC lines does not produce stderr noise
+test_validate_avc_no_stderr_noise() {
+    # Mock ausearch to return non-AVC output (rc=0 but no AVC lines)
+    cat > "$MOCK_DIR/ausearch" <<'MOCK'
+#!/bin/bash
+echo "type=SYSCALL msg=audit(123): arch=x86_64"
+exit 0
+MOCK
+    chmod +x "$MOCK_DIR/ausearch"
+
+    SEAUDIT_RC=0
+    local stderr_output
+    stderr_output=$(seaudit_validate "" 2>&1 >/dev/null) || true
+    # Should NOT contain bash arithmetic errors from "0\n0"
+    local has_arithmetic_err=0
+    if echo "$stderr_output" | grep -q "syntax error in expression" 2>/dev/null; then
+        has_arithmetic_err=1
+    fi
+    assert_eq "$has_arithmetic_err" "0" "avc-grep: no arithmetic error from grep -c"
+
+    # Restore original ausearch mock (no denials)
+    cat > "$MOCK_DIR/ausearch" <<'MOCK'
+#!/bin/bash
+exit 1
+MOCK
+    chmod +x "$MOCK_DIR/ausearch"
+}
+test_validate_avc_no_stderr_noise
+
+# Test 10: missing semodule gracefully skips policy loading
+test_missing_semodule_skips() {
+    # Create a restricted PATH without semodule
+    local restricted_dir
+    restricted_dir=$(mktemp -d)
+    # Copy all mocks except semodule
+    for f in "$MOCK_DIR"/*; do
+        local name
+        name=$(basename "$f")
+        [[ "$name" == "semodule" ]] && continue
+        cp "$f" "$restricted_dir/$name"
+    done
+
+    local output
+    output=$(PATH="$restricted_dir" seaudit_load_policy_modules 0 2>&1) || true
+    assert_contains "$output" "semodule not found" "missing-semodule: warns about missing tool"
+
+    rm -rf "$restricted_dir"
+}
+test_missing_semodule_skips
+
+# Test 11: missing restorecon gracefully skips relabeling
+test_missing_restorecon_skips() {
+    local restricted_dir
+    restricted_dir=$(mktemp -d)
+    for f in "$MOCK_DIR"/*; do
+        local name
+        name=$(basename "$f")
+        [[ "$name" == "restorecon" || "$name" == "fixfiles" ]] && continue
+        cp "$f" "$restricted_dir/$name"
+    done
+
+    local output
+    output=$(PATH="$restricted_dir" seaudit_relabel_contexts 0 2>&1) || true
+    assert_contains "$output" "restorecon not found" "missing-restorecon: warns about missing tool"
+
+    rm -rf "$restricted_dir"
+}
+test_missing_restorecon_skips
+
+# Test 12: missing getsebool gracefully skips boolean reconciliation
+test_missing_getsebool_skips() {
+    local restricted_dir
+    restricted_dir=$(mktemp -d)
+    for f in "$MOCK_DIR"/*; do
+        local name
+        name=$(basename "$f")
+        [[ "$name" == "getsebool" ]] && continue
+        cp "$f" "$restricted_dir/$name"
+    done
+
+    local output
+    output=$(PATH="$restricted_dir" seaudit_reconcile_booleans 0 2>&1) || true
+    assert_contains "$output" "getsebool not found" "missing-getsebool: warns about missing tool"
+
+    rm -rf "$restricted_dir"
+}
+test_missing_getsebool_skips
+
 # ── Summary ──────────────────────────────────────────────────────────
 log_section "Results: $PASS/$TOTAL passed, $FAIL failed"
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1

@@ -68,6 +68,11 @@ seaudit_load_policy_modules() {
 
     _seaudit_ostree_check || return 0
 
+    if ! command -v semodule &>/dev/null; then
+        _seaudit_log "WARNING: semodule not found — skipping policy check"
+        return 0
+    fi
+
     local policy_dir
     policy_dir=$(_seaudit_policy_dir)
     [[ -d "$policy_dir" ]] || return 0
@@ -127,6 +132,11 @@ seaudit_relabel_contexts() {
     local dry_run="${1:-0}"
 
     _seaudit_ostree_check || return 0
+
+    if ! command -v restorecon &>/dev/null; then
+        _seaudit_log "WARNING: restorecon not found — skipping relabel"
+        return 0
+    fi
 
     local fc_file fc_pre
     fc_file=$(_seaudit_file_contexts_path)
@@ -188,6 +198,11 @@ seaudit_reconcile_booleans() {
     local dry_run="${1:-0}"
 
     _seaudit_ostree_check || return 0
+
+    if ! command -v getsebool &>/dev/null; then
+        _seaudit_log "WARNING: getsebool not found — skipping boolean check"
+        return 0
+    fi
 
     local bool required current
     for bool in "${!SEAUDIT_REQUIRED_BOOLEANS[@]}"; do
@@ -304,6 +319,7 @@ JSONEOF
 
 seaudit_validate() {
     local snapshot_dir="${1:-}"
+    local since_ts="${2:-boot}"
     SEAUDIT_RC=0
 
     _seaudit_ostree_check || return 0
@@ -358,9 +374,9 @@ seaudit_validate() {
     # Check 3: Services
     seaudit_check_services
 
-    # Check 4: AVC denials since boot
-    local avc_count
-    avc_count=$(ausearch -m avc -ts boot 2>/dev/null | grep -c "^type=AVC" || echo "0")
+    # Check 4: AVC denials (since $since_ts)
+    local avc_count=0
+    avc_count=$(ausearch -m avc -ts "$since_ts" 2>/dev/null | grep -c "^type=AVC") || avc_count=0
     if [[ "$avc_count" -gt 0 ]]; then
         _seaudit_log "AVC DENIALS: $avc_count since boot"
         [[ "$SEAUDIT_RC" -lt 2 ]] && SEAUDIT_RC=2
