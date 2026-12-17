@@ -49,5 +49,6 @@ RUN echo 'root:Secret123!' | chpasswd \
     && echo '%wheel ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/wheel-nopasswd
 
 RUN chmod 755 /usr/local/sbin/idm-firstboot /usr/local/sbin/idm-post-upgrade \
+    && chmod 755 /usr/local/lib/idm-image-mode/post-upgrade.d/*.sh \
     && systemctl enable idm-firstboot.service idm-post-upgrade.service \
                         qemu-guest-agent.service

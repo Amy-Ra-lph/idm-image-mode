@@ -1,0 +1,38 @@
+# Containerfile.server-fedora-oauth2-f45 — OAuth2/WID stack layer (Fedora 45 + abbra/pqc)
+#
+# Layers the OAuth2 subsystem onto the base FreeIPA bootc image:
+# ahdapa (OIDC/OAuth2 provider), akamu (ACME responder), IPA plugins,
+# and web UIs. Demonstrates the upgrade path: existing IdM image mode
+# clusters pull this image, reboot, and the OAuth2/WID stack deploys
+# automatically via post-upgrade hooks.
+#
+# Build:
+#   podman build -t localhost/idm-image-mode-server-fedora-f45:latest \
+#     -f Containerfile.server-fedora-vm-f45 .
+#   podman build -t localhost/idm-image-mode-server-fedora-oauth2-f45:latest \
+#     -f Containerfile.server-fedora-oauth2-f45 .
+#
+# Convert to qcow2:
+#   sudo podman run --rm -it --privileged --pull=newer \
+#     -v /var/lib/containers/storage:/var/lib/containers/storage \
+#     -v ./output:/output \
+#     quay.io/centos-bootc/bootc-image-builder:latest \
+#     --rootfs xfs --type qcow2 \
+#     localhost/idm-image-mode-server-fedora-oauth2:latest
+
+FROM localhost/idm-image-mode-server-fedora-f45:latest
+
+# Python dependency for token introspection plugin (GSSAPI auth)
+RUN dnf install -y \
+        python3-requests-gssapi \
+        bind-utils \
+    && dnf clean all
+
+# ahdapa + akamu + web UIs from COPR (OAuth2/OIDC + ACME responder)
+RUN dnf install -y 'dnf5-command(copr)' \
+    && dnf copr enable -y abbra/pqc \
+    && dnf install -y ahdapa akamu akamu-webui kuipa \
+    && dnf clean all
+
+# IPA server plugins — OAuth2 client/scope/config/workload/delegation/vendor/token
+COPY config/ipa-plugins/ /usr/lib/python3.15/site-packages/ipaserver/plugins/
