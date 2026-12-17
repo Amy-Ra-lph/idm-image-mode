@@ -24,35 +24,55 @@ derive_suffix_dn() {
     echo "$domain" | sed 's/\./,dc=/g; s/^/dc=/'
 }
 
-run_hooks() {
-    if [[ ! -d "$HOOKS_DIR" ]]; then
-        log "No hooks directory ($HOOKS_DIR), skipping"
-        return 0
-    fi
-
-    local hooks
-    hooks=$(find "$HOOKS_DIR" -maxdepth 1 -name '*.sh' -executable | sort)
-    if [[ -z "$hooks" ]]; then
-        log "No executable hooks in $HOOKS_DIR"
-        return 0
-    fi
-
+_export_hook_vars() {
     export IDM_SUFFIX_DN
     IDM_SUFFIX_DN=$(derive_suffix_dn)
     export IDM_REALM
     IDM_REALM=$(hostname -d 2>/dev/null | tr '[:lower:]' '[:upper:]')
     export IDM_IMAGE_VERSION="$CURRENT_VERSION"
+}
+
+_run_hooks_matching() {
+    local pattern="$1"
+    local label="$2"
+
+    if [[ ! -d "$HOOKS_DIR" ]]; then
+        log "No hooks directory ($HOOKS_DIR), skipping $label"
+        return 0
+    fi
+
+    local hooks
+    hooks=$(find "$HOOKS_DIR" -maxdepth 1 -name "$pattern" -executable | sort)
+    if [[ -z "$hooks" ]]; then
+        log "No $label hooks in $HOOKS_DIR"
+        return 0
+    fi
+
+    _export_hook_vars
 
     local hook rc
     for hook in $hooks; do
-        log "Running hook: $(basename "$hook")"
+        log "Running $label hook: $(basename "$hook")"
         rc=0
         "$hook" 2>&1 | while IFS= read -r line; do log "  $line"; done || rc=$?
         if [[ $rc -ne 0 ]]; then
             log "WARNING: hook $(basename "$hook") exited $rc (continuing)"
         fi
     done
-    log "All hooks complete"
+    log "All $label hooks complete"
+}
+
+run_pre_upgrade_hooks() {
+    _run_hooks_matching '0[0-9]-*.sh' "pre-upgrade"
+}
+
+run_post_upgrade_hooks() {
+    _run_hooks_matching '[1-9][0-9]-*.sh' "post-upgrade"
+}
+
+run_hooks() {
+    run_pre_upgrade_hooks
+    run_post_upgrade_hooks
 }
 
 detect_ldapi_uri() {
@@ -94,13 +114,18 @@ if [[ -f "$STAMP_FILE" ]]; then
             -b "cn=schema" -s base objectClasses attributeTypes \
             > "$BACKUP_DIR/schema-before.ldif" 2>/dev/null || true
 
+        # SELinux reconciliation BEFORE upgrade — dirsrv won't start
+        # with wrong labels, which would cause ipa-server-upgrade to fail.
+        # See build #16766 for the original failure.
+        run_pre_upgrade_hooks
+
         wait_for_ds || exit 1
 
         log "Running ipa-server-upgrade"
         if ipa-server-upgrade; then
             echo "$CURRENT_VERSION" > "$STAMP_FILE"
             log "Upgrade successful"
-            run_hooks
+            run_post_upgrade_hooks
         else
             log "Upgrade FAILED (rc=$?) — rollback may be needed"
             exit 1
