@@ -463,6 +463,77 @@ test_missing_getsebool_skips() {
 }
 test_missing_getsebool_skips
 
+# Test 13: dirsrv instance unit detection (F1 — dirsrv@REALM.service)
+test_dirsrv_instance_unit() {
+    # Mock systemctl to return "inactive" for plain "dirsrv" but "active" for
+    # instance units like "dirsrv@*"
+    cat > "$MOCK_DIR/systemctl" <<'MOCK'
+#!/bin/bash
+if [[ "${1:-}" == "is-active" ]]; then
+    case "${2:-}" in
+        dirsrv) echo "inactive"; exit 3 ;;
+        dirsrv@*) echo "active"; exit 0 ;;
+        *) echo "active"; exit 0 ;;
+    esac
+fi
+if [[ "${1:-}" == "list-units" ]]; then
+    echo "dirsrv@EXAMPLE-COM.service loaded active running"
+    exit 0
+fi
+exit 0
+MOCK
+    chmod +x "$MOCK_DIR/systemctl"
+
+    SEAUDIT_RC=0
+    seaudit_check_services 2>/dev/null || true
+    # Should NOT report dirsrv as down when instance unit is active
+    assert_rc "$SEAUDIT_RC" 0 "dirsrv-instance: instance unit detected as active"
+
+    # Restore default mock
+    cat > "$MOCK_DIR/systemctl" <<'MOCK'
+#!/bin/bash
+if [[ "${1:-}" == "is-active" ]]; then
+    echo "active"
+    exit 0
+fi
+exit 0
+MOCK
+    chmod +x "$MOCK_DIR/systemctl"
+}
+test_dirsrv_instance_unit
+
+# Test 14: ausearch fallback to audit.log grep (F3)
+test_ausearch_fallback_audit_log() {
+    # Mock ausearch to return no matches (like the EnMaaS finding)
+    cat > "$MOCK_DIR/ausearch" <<'MOCK'
+#!/bin/bash
+echo "<no matches>"
+exit 1
+MOCK
+    chmod +x "$MOCK_DIR/ausearch"
+
+    # Create a fake audit.log with real AVC entries
+    mkdir -p "$TEST_TMPDIR/var/log/audit"
+    cat > "$TEST_TMPDIR/var/log/audit/audit.log" <<'AUDITLOG'
+type=AVC msg=audit(1734500000.123:456): avc:  denied  { read } for pid=1234 comm="httpd" name="private" scontext=system_u:system_r:httpd_t:s0 tcontext=system_u:object_r:dirsrv_var_lib_t:s0 tclass=dir permissive=0
+type=SYSCALL msg=audit(1734500000.123:456): arch=x86_64 success=no
+AUDITLOG
+
+    SEAUDIT_RC=0
+    seaudit_validate "" 2>/dev/null || true
+    # Should detect AVC from audit.log fallback and set rc=2
+    assert_rc "$SEAUDIT_RC" 2 "ausearch-fallback: detects AVCs from audit.log when ausearch fails"
+
+    # Clean up
+    rm -rf "$TEST_TMPDIR/var/log/audit"
+    cat > "$MOCK_DIR/ausearch" <<'MOCK'
+#!/bin/bash
+exit 1
+MOCK
+    chmod +x "$MOCK_DIR/ausearch"
+}
+test_ausearch_fallback_audit_log
+
 # ── Summary ──────────────────────────────────────────────────────────
 log_section "Results: $PASS/$TOTAL passed, $FAIL failed"
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1

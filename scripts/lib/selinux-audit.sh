@@ -377,8 +377,17 @@ seaudit_validate() {
     # Check 4: AVC denials (since $since_ts)
     local avc_count=0
     avc_count=$(ausearch -m avc -ts "$since_ts" 2>/dev/null | grep -c "^type=AVC") || avc_count=0
+
+    # Fallback: ausearch can return <no matches> even when AVCs exist in audit.log
+    if [[ "$avc_count" -eq 0 ]]; then
+        local audit_log="${SEAUDIT_ROOT}/var/log/audit/audit.log"
+        if [[ -r "$audit_log" ]]; then
+            avc_count=$(grep -c "^type=AVC" "$audit_log") || avc_count=0
+        fi
+    fi
+
     if [[ "$avc_count" -gt 0 ]]; then
-        _seaudit_log "AVC DENIALS: $avc_count since boot"
+        _seaudit_log "AVC DENIALS: $avc_count detected"
         [[ "$SEAUDIT_RC" -lt 2 ]] && SEAUDIT_RC=2
     fi
 
@@ -389,7 +398,20 @@ seaudit_validate() {
 
 seaudit_check_services() {
     local svc state
-    for svc in dirsrv httpd certmonger; do
+
+    # dirsrv runs as an instance unit (dirsrv@REALM.service), not plain "dirsrv"
+    local dirsrv_active=0
+    if systemctl list-units 'dirsrv@*' --no-legend 2>/dev/null | grep -q 'active'; then
+        dirsrv_active=1
+    elif systemctl is-active dirsrv &>/dev/null; then
+        dirsrv_active=1
+    fi
+    if [[ "$dirsrv_active" -eq 0 ]]; then
+        _seaudit_log "SERVICE DOWN: dirsrv (no active dirsrv@* instance found)"
+        [[ "$SEAUDIT_RC" -lt 2 ]] && SEAUDIT_RC=2
+    fi
+
+    for svc in httpd certmonger; do
         state=$(systemctl is-active "$svc" 2>/dev/null || echo "unknown")
         if [[ "$state" != "active" ]]; then
             _seaudit_log "SERVICE DOWN: $svc ($state)"

@@ -21,6 +21,7 @@ RUN dnf install -y \
         freeipa-server \
         freeipa-server-dns \
         freeipa-server-trust-ad \
+        audit \
         sshpass \
     && dnf clean all
 
@@ -40,6 +41,7 @@ COPY config/idm-post-upgrade.service /etc/systemd/system/idm-post-upgrade.servic
 COPY config/post-upgrade.d/ /usr/local/lib/idm-image-mode/post-upgrade.d/
 COPY scripts/lib/selinux-audit.sh /usr/local/lib/idm-image-mode/selinux-audit.sh
 COPY scripts/idm-upgrade-audit.sh /usr/local/lib/idm-image-mode/idm-upgrade-audit
+COPY config/85-idm-image-mode.preset /usr/lib/systemd/system-preset/85-idm-image-mode.preset
 
 # Redirect FreeIPA's /usr writes to /var — bootc makes /usr read-only (ostree)
 RUN mkdir -p /var/lib/ipa/html \

@@ -93,6 +93,30 @@ test_pre_hooks_before_upgrade() {
 }
 test_pre_hooks_before_upgrade
 
+# Test 7: BIB systemd preset file exists
+test_bib_preset_exists() {
+    local preset="${REPO_DIR}/config/85-idm-image-mode.preset"
+    TOTAL=$((TOTAL+1))
+    if [[ -f "$preset" ]]; then
+        PASS=$((PASS+1)); log_ok "preset: 85-idm-image-mode.preset exists"
+    else
+        FAIL=$((FAIL+1)); log_err "preset: 85-idm-image-mode.preset not found"
+    fi
+    # Verify it enables both services
+    assert_contains "$(cat "$preset")" "enable idm-firstboot.service" "preset: enables idm-firstboot"
+    assert_contains "$(cat "$preset")" "enable idm-post-upgrade.service" "preset: enables idm-post-upgrade"
+}
+test_bib_preset_exists
+
+# Test 8: Containerfiles reference preset
+test_containerfile_preset_copy() {
+    local cf_f44="${REPO_DIR}/Containerfile.server"
+    local cf_f45="${REPO_DIR}/Containerfile.server-f45"
+    assert_contains "$(cat "$cf_f44")" "85-idm-image-mode.preset" "containerfile-f44: copies preset"
+    assert_contains "$(cat "$cf_f45")" "85-idm-image-mode.preset" "containerfile-f45: copies preset"
+}
+test_containerfile_preset_copy
+
 # ── Summary ──────────────────────────────────────────────────────────
 log_section "Results: $PASS/$TOTAL passed, $FAIL failed"
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1
