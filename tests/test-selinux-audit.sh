@@ -534,6 +534,53 @@ MOCK
 }
 test_ausearch_fallback_audit_log
 
+# Test 15: audit.log fallback respects since_ts epoch filter (F3 window regression)
+test_ausearch_fallback_time_window() {
+    cat > "$MOCK_DIR/ausearch" <<'MOCK'
+#!/bin/bash
+echo "<no matches>"
+exit 1
+MOCK
+    chmod +x "$MOCK_DIR/ausearch"
+
+    # Create audit.log with OLD AVC (epoch 1734500000 = Dec 2024) and
+    # NEW AVC (epoch 1797800000 = ~Dec 2026)
+    mkdir -p "$TEST_TMPDIR/var/log/audit"
+    cat > "$TEST_TMPDIR/var/log/audit/audit.log" <<'AUDITLOG'
+type=AVC msg=audit(1734500000.123:456): avc:  denied  { read } for pid=1234 comm="httpd" scontext=system_u:system_r:httpd_t:s0 tcontext=system_u:object_r:dirsrv_var_lib_t:s0 tclass=dir permissive=0
+type=AVC msg=audit(1797800000.789:457): avc:  denied  { write } for pid=5678 comm="certmonger" scontext=system_u:system_r:certmonger_t:s0 tcontext=system_u:object_r:var_t:s0 tclass=file permissive=0
+AUDITLOG
+
+    # Validate with since_ts AFTER the old AVC but BEFORE the new one
+    # Epoch 1797700000 is between the two AVCs
+    # Convert to ausearch-compatible format: MM/DD/YYYY HH:MM:SS
+    local filter_ts
+    filter_ts=$(date -d @1797700000 "+%m/%d/%Y %H:%M:%S" 2>/dev/null || echo "12/18/2026 00:00:00")
+
+    SEAUDIT_RC=0
+    seaudit_validate "" "$filter_ts" 2>/dev/null || true
+    # Should find only 1 AVC (the new one), not 2
+    # rc=2 is correct (AVC found), but the count in log should be 1 not 2
+    assert_rc "$SEAUDIT_RC" 2 "ausearch-window: detects new AVC after timestamp"
+
+    # Now validate with since_ts AFTER both AVCs — should find 0
+    local future_ts
+    future_ts=$(date -d @1797900000 "+%m/%d/%Y %H:%M:%S" 2>/dev/null || echo "12/20/2026 00:00:00")
+
+    SEAUDIT_RC=0
+    seaudit_validate "" "$future_ts" 2>/dev/null || true
+    assert_rc "$SEAUDIT_RC" 0 "ausearch-window: no AVCs after future timestamp"
+
+    # Clean up
+    rm -rf "$TEST_TMPDIR/var/log/audit"
+    cat > "$MOCK_DIR/ausearch" <<'MOCK'
+#!/bin/bash
+exit 1
+MOCK
+    chmod +x "$MOCK_DIR/ausearch"
+}
+test_ausearch_fallback_time_window
+
 # ── Summary ──────────────────────────────────────────────────────────
 log_section "Results: $PASS/$TOTAL passed, $FAIL failed"
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1

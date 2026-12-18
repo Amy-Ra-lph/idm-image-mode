@@ -382,7 +382,24 @@ seaudit_validate() {
     if [[ "$avc_count" -eq 0 ]]; then
         local audit_log="${SEAUDIT_ROOT}/var/log/audit/audit.log"
         if [[ -r "$audit_log" ]]; then
-            avc_count=$(grep -c "^type=AVC" "$audit_log") || avc_count=0
+            if [[ "$since_ts" == "boot" ]]; then
+                avc_count=$(grep -c "^type=AVC" "$audit_log") || avc_count=0
+            else
+                # Epoch-filter: parse msg=audit(EPOCH.xxx:yyy) and compare
+                local since_epoch
+                since_epoch=$(date -d "$since_ts" +%s 2>/dev/null) || since_epoch=0
+                if [[ "$since_epoch" -gt 0 ]]; then
+                    avc_count=$(awk -v cutoff="$since_epoch" '
+                        /^type=AVC/ {
+                            match($0, /msg=audit\(([0-9]+)\./, m)
+                            if (m[1]+0 >= cutoff) count++
+                        }
+                        END { print count+0 }
+                    ' "$audit_log") || avc_count=0
+                else
+                    avc_count=$(grep -c "^type=AVC" "$audit_log") || avc_count=0
+                fi
+            fi
         fi
     fi
 
