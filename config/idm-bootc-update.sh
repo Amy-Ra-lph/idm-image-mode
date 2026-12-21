@@ -122,22 +122,27 @@ if [[ "$REPLICATION_GATE" == "true" && "$MODE" != "force" ]]; then
         if [[ "$KINIT_OK" == "true" ]]; then
             REPLICA_LIST=$(ipa-replica-manage list 2>/dev/null || echo "")
             HEALTHY=0
+            TOTAL_PEERS=0
             MY_FQDN=$(hostname -f)
 
             while IFS= read -r line; do
                 [[ -z "$line" ]] && continue
                 PEER=$(echo "$line" | awk -F: '{print $1}' | xargs)
-                [[ "$PEER" == "$MY_FQDN" ]] && continue
+                [[ -z "$PEER" || "$PEER" == "$MY_FQDN" ]] && continue
+                TOTAL_PEERS=$((TOTAL_PEERS + 1))
                 if echo "$line" | grep -qi "last update status: 0"; then
                     HEALTHY=$((HEALTHY + 1))
                 fi
             done <<< "$REPLICA_LIST"
 
-            if [[ $HEALTHY -lt $MIN_HEALTHY_REPLICAS ]]; then
-                log "Only $HEALTHY healthy replicas (need $MIN_HEALTHY_REPLICAS), deferring update"
+            if [[ $TOTAL_PEERS -eq 0 ]]; then
+                log "Standalone server (no replicas configured) — replication gate passed"
+            elif [[ $HEALTHY -lt $MIN_HEALTHY_REPLICAS ]]; then
+                log "Only $HEALTHY of $TOTAL_PEERS healthy replicas (need $MIN_HEALTHY_REPLICAS), deferring update"
                 exit 0
+            else
+                log "Replication gate passed ($HEALTHY of $TOTAL_PEERS healthy replicas)"
             fi
-            log "Replication gate passed ($HEALTHY healthy replicas)"
         else
             log "WARNING: cannot obtain Kerberos ticket, skipping replication gate"
         fi
