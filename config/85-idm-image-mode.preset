@@ -1,0 +1,6 @@
+# systemd preset for IdM Image Mode services
+# bootc-image-builder runs preset-all which disables units not in a preset file.
+# This ensures our services stay enabled after BIB conversion.
+enable idm-firstboot.service
+enable idm-post-upgrade.service
+enable idm-bootc-update.timer

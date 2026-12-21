@@ -74,6 +74,19 @@ Key variables:
 ./tests/test-firstboot-primary.sh         # primary provisioning + idempotency
 ```
 
+## Upgrade Audit
+
+Validate SELinux state across bootc image upgrades:
+
+```bash
+./scripts/idm-upgrade-audit.sh snapshot          # before bootc upgrade
+./scripts/idm-upgrade-audit.sh validate          # after upgrade
+./scripts/idm-upgrade-audit.sh repair --dry-run  # see what repair would do
+./scripts/idm-upgrade-audit.sh repair            # apply SELinux fixes
+```
+
+See [`docs/selinux-image-mode.md`](docs/selinux-image-mode.md) for details.
+
 ## Design
 
 IdM installers only write to `/etc` and `/var`, making them compatible

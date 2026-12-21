@@ -1,0 +1,174 @@
+#!/bin/bash
+# idm-bootc-update — automatic bootc image update for IdM Image Mode
+#
+# Checks for a newer bootc image, gates on replication health and
+# maintenance window, then stages the update and reboots. On next boot
+# idm-post-upgrade.service handles ipa-server-upgrade + SELinux repair.
+#
+# Designed to run from idm-bootc-update.timer (weekly by default).
+# Can also be invoked manually: idm-bootc-update [--check|--force]
+
+set -euo pipefail
+
+CONF="/etc/idm-image-mode/update-policy.conf"
+STAMP_DIR="/var/lib/idm-image-mode"
+LOCK_FILE="/run/idm-bootc-update.lock"
+
+log() { logger -t idm-bootc-update "$*"; echo "idm-bootc-update: $*"; }
+
+# ── Load policy ────────────────────────────────────────────────────
+UPDATE_ENABLED=true
+UPDATE_DAYS=""
+UPDATE_WINDOW=""
+REPLICATION_GATE=true
+MIN_HEALTHY_REPLICAS=1
+AUTO_REBOOT=true
+REBOOT_DELAY=60
+PRE_UPDATE_HOOK=""
+
+if [[ -f "$CONF" ]]; then
+    # shellcheck disable=SC1090
+    source "$CONF"
+fi
+
+if [[ "$UPDATE_ENABLED" != "true" ]]; then
+    log "Updates disabled in $CONF"
+    exit 0
+fi
+
+# ── Parse arguments ────────────────────────────────────────────────
+MODE="auto"
+for arg in "$@"; do
+    case "$arg" in
+        --check) MODE="check" ;;
+        --force) MODE="force" ;;
+    esac
+done
+
+# ── Day-of-week check ──────────────────────────────────────────────
+if [[ "$MODE" == "auto" && -n "$UPDATE_DAYS" ]]; then
+    TODAY=$(date +%A)
+    if ! echo "$UPDATE_DAYS" | grep -qi "$TODAY"; then
+        log "Not an update day ($TODAY not in $UPDATE_DAYS), skipping"
+        exit 0
+    fi
+fi
+
+# ── Maintenance window check ───────────────────────────────────────
+in_maintenance_window() {
+    [[ -z "$UPDATE_WINDOW" ]] && return 0
+
+    local start end now
+    start="${UPDATE_WINDOW%%-*}"
+    end="${UPDATE_WINDOW##*-}"
+    now=$(date +%H:%M)
+
+    if [[ "$start" < "$end" ]]; then
+        [[ "$now" > "$start" && "$now" < "$end" ]]
+    else
+        [[ "$now" > "$start" || "$now" < "$end" ]]
+    fi
+}
+
+if [[ "$MODE" == "auto" ]] && ! in_maintenance_window; then
+    log "Outside maintenance window ($UPDATE_WINDOW), skipping"
+    exit 0
+fi
+
+# ── Lock ───────────────────────────────────────────────────────────
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    log "Another update is already running"
+    exit 0
+fi
+
+# ── Check for updates ─────────────────────────────────────────────
+log "Checking for bootc updates..."
+
+UPDATE_OUTPUT=$(bootc upgrade --check 2>&1) || true
+
+if echo "$UPDATE_OUTPUT" | grep -qE "No update available|already present"; then
+    log "No update available"
+    exit 0
+fi
+
+if ! echo "$UPDATE_OUTPUT" | grep -qE "Update available|Staging|queued"; then
+    log "Unexpected bootc output: $UPDATE_OUTPUT"
+    exit 0
+fi
+
+log "Update available"
+
+if [[ "$MODE" == "check" ]]; then
+    log "Check-only mode, not applying"
+    echo "$UPDATE_OUTPUT"
+    exit 0
+fi
+
+# ── Replication health gate ────────────────────────────────────────
+if [[ "$REPLICATION_GATE" == "true" && "$MODE" != "force" ]]; then
+    log "Checking replication health..."
+
+    if ! command -v ipa-replica-manage &>/dev/null; then
+        log "ipa-replica-manage not found, skipping replication gate"
+    else
+        KINIT_OK=false
+        if klist -s 2>/dev/null; then
+            KINIT_OK=true
+        elif [[ -f /etc/krb5.keytab ]]; then
+            kinit -k 2>/dev/null && KINIT_OK=true
+        fi
+
+        if [[ "$KINIT_OK" == "true" ]]; then
+            REPLICA_LIST=$(ipa-replica-manage list 2>/dev/null || echo "")
+            HEALTHY=0
+            MY_FQDN=$(hostname -f)
+
+            while IFS= read -r line; do
+                [[ -z "$line" ]] && continue
+                PEER=$(echo "$line" | awk -F: '{print $1}' | xargs)
+                [[ "$PEER" == "$MY_FQDN" ]] && continue
+                if echo "$line" | grep -qi "last update status: 0"; then
+                    HEALTHY=$((HEALTHY + 1))
+                fi
+            done <<< "$REPLICA_LIST"
+
+            if [[ $HEALTHY -lt $MIN_HEALTHY_REPLICAS ]]; then
+                log "Only $HEALTHY healthy replicas (need $MIN_HEALTHY_REPLICAS), deferring update"
+                exit 0
+            fi
+            log "Replication gate passed ($HEALTHY healthy replicas)"
+        else
+            log "WARNING: cannot obtain Kerberos ticket, skipping replication gate"
+        fi
+    fi
+fi
+
+# ── Pre-update hook ───────────────────────────────────────────────
+if [[ -n "$PRE_UPDATE_HOOK" && -x "$PRE_UPDATE_HOOK" ]]; then
+    log "Running pre-update hook: $PRE_UPDATE_HOOK"
+    if ! "$PRE_UPDATE_HOOK"; then
+        log "Pre-update hook failed, deferring update"
+        exit 1
+    fi
+fi
+
+# ── Stage and reboot ──────────────────────────────────────────────
+log "Staging bootc upgrade..."
+if ! bootc upgrade 2>&1 | while IFS= read -r line; do log "  $line"; done; then
+    log "ERROR: bootc upgrade failed"
+    exit 1
+fi
+
+date -Iseconds > "$STAMP_DIR/.last-auto-update"
+
+if [[ "$AUTO_REBOOT" != "true" ]]; then
+    log "Update staged. AUTO_REBOOT=false — reboot manually when ready."
+    log "On next boot, idm-post-upgrade.service will handle ipa-server-upgrade."
+    exit 0
+fi
+
+log "Update staged. Rebooting in ${REBOOT_DELAY}s..."
+sleep "$REBOOT_DELAY"
+log "Rebooting now"
+systemctl reboot

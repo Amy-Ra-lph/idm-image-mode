@@ -1,0 +1,14 @@
+[Unit]
+Description=IdM Image Mode Automatic bootc Update
+Documentation=https://github.com/Amy-Ra-lph/idm-image-mode
+After=network-online.target ipa.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/idm-image-mode/.firstboot-complete
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/idm-bootc-update
+TimeoutStartSec=900
+
+StandardOutput=journal+console
+StandardError=journal+console
