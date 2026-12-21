@@ -127,7 +127,19 @@ if [[ -f "$STAMP_FILE" ]]; then
             log "Upgrade successful"
             run_post_upgrade_hooks
         else
-            log "Upgrade FAILED (rc=$?) — rollback may be needed"
+            UPGRADE_RC=$?
+            log "Upgrade FAILED (rc=$UPGRADE_RC)"
+
+            if command -v bootc &>/dev/null; then
+                log "Auto-rollback: reverting to previous image"
+                if bootc rollback 2>&1 | while IFS= read -r line; do log "  $line"; done; then
+                    log "Rollback staged. Rebooting in 30s..."
+                    sleep 30
+                    systemctl reboot
+                else
+                    log "CRITICAL: bootc rollback also failed — manual intervention required"
+                fi
+            fi
             exit 1
         fi
     else

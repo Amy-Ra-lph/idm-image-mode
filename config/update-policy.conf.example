@@ -1,0 +1,33 @@
+# /etc/idm-image-mode/update-policy.conf — auto-update policy
+#
+# Controls automatic bootc image updates triggered by idm-bootc-update.timer.
+# Copy to /etc/idm-image-mode/update-policy.conf and edit.
+
+# Master switch — set to false to disable auto-updates entirely.
+UPDATE_ENABLED=true
+
+# Which days to check for updates. Comma-separated, full English names.
+# Empty = every day. The systemd timer fires daily; this filters which days.
+# Examples: "Sunday"  "Monday,Thursday"  "" (every day)
+UPDATE_DAYS="Sunday"
+
+# Maintenance window (HH:MM-HH:MM, 24h format). Empty = anytime.
+# Overnight windows that cross midnight work (e.g., 23:00-05:00).
+UPDATE_WINDOW="02:00-05:00"
+
+# Replication health gate — refuse to update if fewer than
+# MIN_HEALTHY_REPLICAS peers have last-update-status 0.
+# Set to false for standalone (single-server) deployments.
+REPLICATION_GATE=true
+MIN_HEALTHY_REPLICAS=1
+
+# Automatic reboot after staging. Set to false to stage only —
+# the admin must reboot manually. Post-upgrade runs on next boot either way.
+AUTO_REBOOT=true
+
+# Seconds to wait before rebooting (lets other services finish cleanly).
+REBOOT_DELAY=60
+
+# Optional script to run before staging the update. If it exits
+# non-zero, the update is deferred to the next timer tick.
+# PRE_UPDATE_HOOK=/usr/local/lib/idm-image-mode/pre-update-custom.sh

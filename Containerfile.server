@@ -41,6 +41,13 @@ COPY config/idm-post-upgrade.service /etc/systemd/system/idm-post-upgrade.servic
 COPY config/post-upgrade.d/ /usr/local/lib/idm-image-mode/post-upgrade.d/
 COPY scripts/lib/selinux-audit.sh /usr/local/lib/idm-image-mode/selinux-audit.sh
 COPY scripts/idm-upgrade-audit.sh /usr/local/lib/idm-image-mode/idm-upgrade-audit
+
+# Automatic bootc update timer
+COPY config/idm-bootc-update.sh /usr/local/sbin/idm-bootc-update
+COPY config/idm-bootc-update.service /etc/systemd/system/idm-bootc-update.service
+COPY config/idm-bootc-update.timer /etc/systemd/system/idm-bootc-update.timer
+COPY config/update-policy.conf.example /etc/idm-image-mode/update-policy.conf.example
+
 COPY config/85-idm-image-mode.preset /usr/lib/systemd/system-preset/85-idm-image-mode.preset
 
 # Redirect FreeIPA's /usr writes to /var — bootc makes /usr read-only (ostree)
@@ -53,6 +60,8 @@ RUN chmod 755 /usr/local/sbin/idm-firstboot \
     && chmod 755 /usr/local/sbin/idm-post-upgrade \
     && chmod 755 /usr/local/lib/idm-image-mode/idm-upgrade-audit \
     && chmod 755 /usr/local/lib/idm-image-mode/post-upgrade.d/*.sh \
+    && chmod 755 /usr/local/sbin/idm-bootc-update \
     && mkdir -p /var/lib/idm-image-mode \
     && systemctl enable idm-firstboot.service \
-    && systemctl enable idm-post-upgrade.service
+    && systemctl enable idm-post-upgrade.service \
+    && systemctl enable idm-bootc-update.timer

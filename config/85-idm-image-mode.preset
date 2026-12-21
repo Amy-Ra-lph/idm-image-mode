@@ -3,3 +3,4 @@
 # This ensures our services stay enabled after BIB conversion.
 enable idm-firstboot.service
 enable idm-post-upgrade.service
+enable idm-bootc-update.timer

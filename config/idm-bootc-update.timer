@@ -1,0 +1,11 @@
+[Unit]
+Description=IdM Image Mode Weekly Update Check
+Documentation=https://github.com/Amy-Ra-lph/idm-image-mode
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=1800
+Persistent=true
+
+[Install]
+WantedBy=timers.target
