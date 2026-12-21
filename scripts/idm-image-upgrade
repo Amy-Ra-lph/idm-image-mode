@@ -1,0 +1,250 @@
+#!/bin/bash
+# idm-image-upgrade — switch an IdM Image Mode host to a new bootc image.
+#
+# Handles pre-flight checks, backup, bootc switch, reboot wait, and
+# post-upgrade verification. Designed for both interactive use and CI.
+#
+# Usage:
+#   idm-image-upgrade <target-image> [options]
+#
+# Examples:
+#   idm-image-upgrade quay.io/rhel-security/idm-bootc:server-f45
+#   idm-image-upgrade localhost/idm-image-mode-server:latest --no-reboot
+#   idm-image-upgrade quay.io/rhel-security/idm-bootc:server-f45 --remote idm2.example.com
+#   idm-image-upgrade --status          # check pending staged image
+#   idm-image-upgrade --rollback        # revert to previous image
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+STAMP_FILE="/var/lib/idm-image-mode/.image-version"
+BACKUP_BASE="/var/lib/idm-image-mode/backups"
+
+# Defaults
+REBOOT=true
+VERIFY=true
+REMOTE=""
+SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=10"
+REBOOT_TIMEOUT=300
+WAIT_IPA_RETRIES=24
+WAIT_IPA_DELAY=15
+
+usage() {
+    cat <<'EOF'
+Usage: idm-image-upgrade <target-image> [options]
+       idm-image-upgrade --status [--remote HOST]
+       idm-image-upgrade --rollback [--remote HOST]
+
+Options:
+  --no-reboot       Stage the image but don't reboot (manual reboot later)
+  --no-verify       Skip post-upgrade verification
+  --remote HOST     Run against a remote host via SSH (must have root access)
+  --timeout SECS    Reboot wait timeout (default: 300)
+  --status          Show current and staged image info, then exit
+  --rollback        Revert to the previous image and reboot
+  -h, --help        Show this help
+EOF
+    exit 0
+}
+
+log()  { echo "idm-image-upgrade: $*"; }
+err()  { echo "idm-image-upgrade: ERROR: $*" >&2; }
+warn() { echo "idm-image-upgrade: WARNING: $*" >&2; }
+
+run_cmd() {
+    if [[ -n "$REMOTE" ]]; then
+        ssh $SSH_OPTS "root@${REMOTE}" "$@"
+    else
+        eval "$@"
+    fi
+}
+
+# ── Parse arguments ────────────────────────────────────────────────
+
+TARGET_IMAGE=""
+MODE="upgrade"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-reboot)  REBOOT=false; shift ;;
+        --no-verify)  VERIFY=false; shift ;;
+        --remote)     REMOTE="$2"; shift 2 ;;
+        --timeout)    REBOOT_TIMEOUT="$2"; shift 2 ;;
+        --status)     MODE="status"; shift ;;
+        --rollback)   MODE="rollback"; shift ;;
+        -h|--help)    usage ;;
+        -*)           err "Unknown option: $1"; usage ;;
+        *)            TARGET_IMAGE="$1"; shift ;;
+    esac
+done
+
+# ── Status mode ────────────────────────────────────────────────────
+
+if [[ "$MODE" == "status" ]]; then
+    log "Current image status:"
+    run_cmd "bootc status" 2>/dev/null || run_cmd "bootc status --format=yaml" 2>/dev/null || true
+    echo
+    if run_cmd "test -f $STAMP_FILE" 2>/dev/null; then
+        log "IdM version stamp: $(run_cmd "cat $STAMP_FILE")"
+    fi
+    if run_cmd "rpm -q freeipa-server" 2>/dev/null; then
+        log "FreeIPA RPM: $(run_cmd "rpm -q freeipa-server")"
+    fi
+    if run_cmd "rpm -q selinux-policy" 2>/dev/null; then
+        log "SELinux policy: $(run_cmd "rpm -q selinux-policy")"
+    fi
+    exit 0
+fi
+
+# ── Rollback mode ──────────────────────────────────────────────────
+
+if [[ "$MODE" == "rollback" ]]; then
+    log "Rolling back to previous image..."
+    run_cmd "bootc rollback" || { err "bootc rollback failed"; exit 1; }
+    log "Rollback staged. Rebooting..."
+    if [[ -n "$REMOTE" ]]; then
+        ssh $SSH_OPTS "root@${REMOTE}" "reboot" || true
+        log "Waiting for $REMOTE to come back..."
+        sleep 10
+        for i in $(seq 1 $((REBOOT_TIMEOUT / 10))); do
+            ssh $SSH_OPTS "root@${REMOTE}" "ipactl status" 2>/dev/null && break
+            sleep 10
+        done
+    else
+        log "Rebooting locally..."
+        reboot
+    fi
+    exit 0
+fi
+
+# ── Upgrade mode ───────────────────────────────────────────────────
+
+if [[ -z "$TARGET_IMAGE" ]]; then
+    err "Target image required"
+    usage
+fi
+
+# Pre-flight checks
+log "Pre-flight checks..."
+
+CURRENT_VERSION=$(run_cmd "rpm -q freeipa-server 2>/dev/null" || echo "not-installed")
+log "  Current FreeIPA: $CURRENT_VERSION"
+
+IPA_STATUS=$(run_cmd "ipactl status 2>/dev/null" || echo "not-running")
+if ! echo "$IPA_STATUS" | grep -q "RUNNING"; then
+    warn "IPA services not all running — proceeding anyway"
+    echo "$IPA_STATUS"
+fi
+
+BOOTC_STATUS=$(run_cmd "bootc status 2>&1 | head -5" || echo "unknown")
+log "  bootc status: $(echo "$BOOTC_STATUS" | head -1)"
+
+# Backup
+BACKUP_DIR="$BACKUP_BASE/pre-upgrade-$(date +%Y%m%d-%H%M%S)"
+log "Backing up to $BACKUP_DIR..."
+run_cmd "mkdir -p '$BACKUP_DIR'"
+run_cmd "cp '$STAMP_FILE' '$BACKUP_DIR/' 2>/dev/null" || true
+run_cmd "rpm -q freeipa-server > '$BACKUP_DIR/freeipa-version.txt' 2>/dev/null" || true
+run_cmd "rpm -q selinux-policy > '$BACKUP_DIR/selinux-version.txt' 2>/dev/null" || true
+run_cmd "semodule -l > '$BACKUP_DIR/selinux-modules.txt' 2>/dev/null" || true
+run_cmd "bootc status > '$BACKUP_DIR/bootc-status-before.txt' 2>/dev/null" || true
+
+# Switch
+log "Switching to: $TARGET_IMAGE"
+run_cmd "bootc switch '$TARGET_IMAGE'" || { err "bootc switch failed"; exit 1; }
+log "Image staged successfully"
+
+if [[ "$REBOOT" == "false" ]]; then
+    log "Staged only (--no-reboot). Run 'reboot' when ready."
+    log "After reboot, idm-post-upgrade.service will run automatically."
+    exit 0
+fi
+
+# Reboot and wait
+log "Rebooting..."
+if [[ -n "$REMOTE" ]]; then
+    ssh $SSH_OPTS "root@${REMOTE}" "reboot" || true
+    log "Waiting for $REMOTE to come back (timeout: ${REBOOT_TIMEOUT}s)..."
+    sleep 15
+    WAITED=15
+    while [[ $WAITED -lt $REBOOT_TIMEOUT ]]; do
+        if ssh $SSH_OPTS "root@${REMOTE}" "true" 2>/dev/null; then
+            log "Host is back after ${WAITED}s"
+            break
+        fi
+        sleep 10
+        WAITED=$((WAITED + 10))
+    done
+    if [[ $WAITED -ge $REBOOT_TIMEOUT ]]; then
+        err "Host did not come back within ${REBOOT_TIMEOUT}s"
+        exit 1
+    fi
+else
+    warn "Local reboot — this script will not continue after reboot."
+    warn "After reboot, run: idm-image-upgrade --status"
+    reboot
+    exit 0
+fi
+
+# Wait for IPA
+log "Waiting for IPA services..."
+for i in $(seq 1 $WAIT_IPA_RETRIES); do
+    if run_cmd "ipactl status 2>/dev/null" | grep -q "RUNNING"; then
+        log "IPA services running (attempt $i)"
+        break
+    fi
+    if [[ $i -eq $WAIT_IPA_RETRIES ]]; then
+        err "IPA services did not start within $((WAIT_IPA_RETRIES * WAIT_IPA_DELAY))s"
+        run_cmd "journalctl -u idm-post-upgrade --no-pager -n 30" 2>/dev/null || true
+        exit 1
+    fi
+    sleep $WAIT_IPA_DELAY
+done
+
+# Post-upgrade info
+NEW_VERSION=$(run_cmd "rpm -q freeipa-server 2>/dev/null" || echo "unknown")
+NEW_SELINUX=$(run_cmd "rpm -q selinux-policy 2>/dev/null" || echo "unknown")
+log "Upgrade complete:"
+log "  FreeIPA: $CURRENT_VERSION → $NEW_VERSION"
+log "  SELinux policy: $NEW_SELINUX"
+
+# Check if post-upgrade service ran
+POST_UPGRADE_LOG=$(run_cmd "journalctl -u idm-post-upgrade --no-pager -n 10 2>/dev/null" || echo "")
+if echo "$POST_UPGRADE_LOG" | grep -q "Upgrade successful\|Version unchanged\|First boot stamp"; then
+    log "  idm-post-upgrade: ran successfully"
+else
+    warn "  idm-post-upgrade: check journal for status"
+fi
+
+# Check SELinux hook
+SELINUX_LOG=$(run_cmd "journalctl -u idm-post-upgrade --no-pager 2>/dev/null | grep 'selinux-relabel'" || echo "")
+if [[ -n "$SELINUX_LOG" ]]; then
+    log "  SELinux relabel hook: ran"
+    echo "$SELINUX_LOG" | while IFS= read -r line; do log "    $line"; done
+else
+    log "  SELinux relabel hook: no output (may not have been needed)"
+fi
+
+# Verify
+if [[ "$VERIFY" == "true" ]]; then
+    log "Running post-upgrade verification..."
+    if [[ -x "$SCRIPT_DIR/cu-verify.sh" ]]; then
+        if [[ -n "$REMOTE" ]]; then
+            log "  (CU verify must be run on the host — skipping remote)"
+        else
+            "$SCRIPT_DIR/cu-verify.sh" --stage=post-upgrade || warn "CU verify had failures"
+        fi
+    fi
+
+    # Basic health checks
+    log "  Checking IPA services..."
+    run_cmd "ipactl status" || warn "ipactl status failed"
+
+    log "  Checking kinit..."
+    run_cmd "echo 'Secret123' | kinit admin 2>/dev/null" && log "  kinit: OK" || warn "kinit failed"
+
+    log "  Checking ipa user-find..."
+    run_cmd "ipa user-find --sizelimit=1 2>/dev/null | head -3" && log "  LDAP: OK" || warn "ipa user-find failed"
+fi
+
+log "Done."
