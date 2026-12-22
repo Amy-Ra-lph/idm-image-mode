@@ -120,34 +120,31 @@ if [[ "$REPLICATION_GATE" == "true" && "$MODE" != "force" ]]; then
         fi
 
         if [[ "$KINIT_OK" == "true" ]]; then
-            # --status is required: plain `list` prints no status lines.
-            # Output format (FreeIPA ipa-replica-manage):
-            #   peer.fqdn: replica
-            #     last update status: <nsds5replicalastupdatestatus>
+            # Status lines only print when a SPECIFIC peer is queried:
+            #   `ipa-replica-manage list`            → "peer.fqdn: master" lines only
+            #   `ipa-replica-manage list -v <peer>`  → per-agreement status
+            # (FreeIPA install/tools/ipa-replica-manage.in: `if not replica:
+            # print hosts; return`). GSSAPI bind when no DM password.
             # 389-ds healthy value is "Error (0) replica-replication:
             # no updates to send" — the "(0)" means success, so match
             # the error code, not a bare "0" suffix.
-            REPLICA_LIST=$(ipa-replica-manage list --status 2>/dev/null || echo "")
+            MY_FQDN=$(hostname -f)
             HEALTHY=0
             TOTAL_PEERS=0
-            MY_FQDN=$(hostname -f)
-            CURRENT_PEER=""
 
-            while IFS= read -r line; do
-                [[ -z "$line" ]] && continue
-                if [[ "$line" =~ ^[[:space:]]*([^:[:space:]]+):[[:space:]]*(replica|master)$ ]]; then
-                    CURRENT_PEER="${BASH_REMATCH[1]}"
-                    if [[ "$CURRENT_PEER" != "$MY_FQDN" ]]; then
-                        TOTAL_PEERS=$((TOTAL_PEERS + 1))
-                    fi
-                    continue
-                fi
-                if [[ -n "$CURRENT_PEER" && "$CURRENT_PEER" != "$MY_FQDN" ]] \
-                   && echo "$line" | grep -Eqi 'last update status:[[:space:]]*(Error[[:space:]]+\(0\)|0([^0-9]|$))'; then
+            while IFS= read -r peer_line; do
+                PEER=$(echo "$peer_line" | awk -F': ' '{print $1}')
+                [[ -z "$PEER" || "$PEER" == "$MY_FQDN" || "$PEER" == "cn" ]] && continue
+                TOTAL_PEERS=$((TOTAL_PEERS + 1))
+
+                STATUS=$(ipa-replica-manage list -v "$PEER" 2>/dev/null || echo "")
+                STAT_LINES=$(echo "$STATUS" | grep -ci "last update status" || true)
+                HEALTHY_LINES=$(echo "$STATUS" | grep -Eci 'last update status:[[:space:]]*(Error[[:space:]]+\(0\)|0([^0-9]|$))' || true)
+                # Strict: peer is healthy only if every agreement reports 0
+                if [[ "$STAT_LINES" -gt 0 && "$STAT_LINES" -eq "$HEALTHY_LINES" ]]; then
                     HEALTHY=$((HEALTHY + 1))
-                    CURRENT_PEER=""
                 fi
-            done <<< "$REPLICA_LIST"
+            done < <(ipa-replica-manage list 2>/dev/null | grep -E ': (master|replica)$' || echo "")
 
             if [[ $TOTAL_PEERS -eq 0 ]]; then
                 log "Standalone server (no replicas configured) — replication gate passed"
