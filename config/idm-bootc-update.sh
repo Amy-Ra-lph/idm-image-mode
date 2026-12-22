@@ -120,18 +120,32 @@ if [[ "$REPLICATION_GATE" == "true" && "$MODE" != "force" ]]; then
         fi
 
         if [[ "$KINIT_OK" == "true" ]]; then
-            REPLICA_LIST=$(ipa-replica-manage list 2>/dev/null || echo "")
+            # --status is required: plain `list` prints no status lines.
+            # Output format (FreeIPA ipa-replica-manage):
+            #   peer.fqdn: replica
+            #     last update status: <nsds5replicalastupdatestatus>
+            # 389-ds healthy value is "Error (0) replica-replication:
+            # no updates to send" — the "(0)" means success, so match
+            # the error code, not a bare "0" suffix.
+            REPLICA_LIST=$(ipa-replica-manage list --status 2>/dev/null || echo "")
             HEALTHY=0
             TOTAL_PEERS=0
             MY_FQDN=$(hostname -f)
+            CURRENT_PEER=""
 
             while IFS= read -r line; do
                 [[ -z "$line" ]] && continue
-                PEER=$(echo "$line" | awk -F: '{print $1}' | xargs)
-                [[ -z "$PEER" || "$PEER" == "$MY_FQDN" ]] && continue
-                TOTAL_PEERS=$((TOTAL_PEERS + 1))
-                if echo "$line" | grep -qi "last update status: 0"; then
+                if [[ "$line" =~ ^[[:space:]]*([^:[:space:]]+):[[:space:]]*(replica|master)$ ]]; then
+                    CURRENT_PEER="${BASH_REMATCH[1]}"
+                    if [[ "$CURRENT_PEER" != "$MY_FQDN" ]]; then
+                        TOTAL_PEERS=$((TOTAL_PEERS + 1))
+                    fi
+                    continue
+                fi
+                if [[ -n "$CURRENT_PEER" && "$CURRENT_PEER" != "$MY_FQDN" ]] \
+                   && echo "$line" | grep -Eqi 'last update status:[[:space:]]*(Error[[:space:]]+\(0\)|0([^0-9]|$))'; then
                     HEALTHY=$((HEALTHY + 1))
+                    CURRENT_PEER=""
                 fi
             done <<< "$REPLICA_LIST"
 
