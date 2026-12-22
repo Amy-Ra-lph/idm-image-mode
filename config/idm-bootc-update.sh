@@ -120,14 +120,14 @@ if [[ "$REPLICATION_GATE" == "true" && "$MODE" != "force" ]]; then
         fi
 
         if [[ "$KINIT_OK" == "true" ]]; then
-            # --status is required: plain `list` prints no status lines.
+            # -v is required: plain `list` prints no status lines (--status does not exist).
             # Output format (FreeIPA ipa-replica-manage):
             #   peer.fqdn: replica
             #     last update status: <nsds5replicalastupdatestatus>
             # 389-ds healthy value is "Error (0) replica-replication:
             # no updates to send" — the "(0)" means success, so match
             # the error code, not a bare "0" suffix.
-            REPLICA_LIST=$(ipa-replica-manage list --status 2>/dev/null || echo "")
+            REPLICA_LIST=$(ipa-replica-manage list -v 2>/dev/null || echo "")
             HEALTHY=0
             TOTAL_PEERS=0
             MY_FQDN=$(hostname -f)
