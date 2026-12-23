@@ -48,6 +48,10 @@ COPY config/idm-bootc-update.service /etc/systemd/system/idm-bootc-update.servic
 COPY config/idm-bootc-update.timer /etc/systemd/system/idm-bootc-update.timer
 COPY config/update-policy.conf.example /etc/idm-image-mode/update-policy.conf.example
 
+# Image signature verification — bootc enforces at pull time
+COPY config/containers-policy.json /etc/containers/policy.json
+COPY config/cosign/cosign.pub /etc/pki/cosign/cosign.pub
+
 # Persistent journald — appliance must retain logs across reboots
 COPY config/journald-persistent.conf /etc/systemd/journald.conf.d/idm-persistent.conf
 

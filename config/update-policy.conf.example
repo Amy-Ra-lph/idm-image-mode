@@ -41,3 +41,10 @@ REBOOT_DELAY=60
 # Maximum number of backups to retain in /var/lib/idm-image-mode/backups/.
 # Oldest are removed first after a successful upgrade. Default: 3.
 # MAX_BACKUPS=3
+
+# Image signature verification. When true, bootc enforces signature
+# checks via /etc/containers/policy.json at pull time — unsigned or
+# mis-signed images are rejected before they reach disk. The policy
+# file and public key are baked into the image at build time.
+# Set to false only for dev/test with unsigned local builds.
+# VERIFY_SIGNATURES=true

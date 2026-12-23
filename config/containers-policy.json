@@ -1,0 +1,21 @@
+{
+    "_comment": "Image signature verification policy for IdM Image Mode appliance.",
+    "_comment2": "bootc/podman enforce this at pull time via the containers/image library.",
+
+    "default": [{"type": "insecureAcceptAnything"}],
+
+    "transports": {
+        "docker": {
+            "quay.io/redhat-prod/": [{
+                "type": "sigstoreSigned",
+                "keyPath": "/etc/pki/cosign/cosign.pub",
+                "signedIdentity": {"type": "matchRepository"}
+            }],
+            "quay.io/rhel-security/idm-oauth2-bootc": [{
+                "type": "sigstoreSigned",
+                "keyPath": "/etc/pki/cosign/cosign.pub",
+                "signedIdentity": {"type": "matchRepository"}
+            }]
+        }
+    }
+}

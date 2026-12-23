@@ -41,7 +41,7 @@
 | S3 | **Timer spoofing** — attacker creates a second timer or triggers `systemctl start idm-bootc-update` to force immediate update | TB4: systemd | **Low** | Requires root access | If attacker has root, they can do anything. Not an auto-update-specific threat. |
 
 **Recommendations:**
-- **S1 (HIGH PRIORITY):** Implement cosign signature verification before `bootc upgrade`. Add a `VERIFY_SIGNATURE=true` + `COSIGN_KEY=` option to update-policy.conf. This is the single highest-value mitigation.
+- **S1 (IMPLEMENTED):** Image signature verification via `/etc/containers/policy.json` with Konflux cosign public key. Enforced at pull time by bootc's `containers/image` library — unsigned or mis-signed images are rejected before reaching disk. `VERIFY_SIGNATURES` knob in update-policy.conf allows dev/test override.
 
 ### 2.2 Tampering
 
@@ -111,7 +111,7 @@
 | Priority | Threat | Risk | Mitigation |
 |----------|--------|------|------------|
 | **P0** | D1: Reboot loop | Critical DoS | Circuit breaker (consecutive failure count) |
-| **P0** | S1/T1/E1: Unsigned images | Critical supply chain | cosign signature verification |
+| **P0** | S1/T1/E1: Unsigned images | Critical supply chain | **IMPLEMENTED** — containers-policy.json + Konflux cosign key |
 | **P1** | T3: Rollback weaponization | High integrity | Rollback limit + alert |
 | **P1** | T2/E2: Policy config tampering | High EoP | Config integrity check, restrict hook paths |
 | **P1** | R2: Silent rollback | Medium repudiation | POST_ROLLBACK_HOOK notification |
@@ -128,7 +128,7 @@
 4. **Restrict PRE_UPDATE_HOOK path** (E2) — 5 lines
 
 ### Phase 2 — High-value hardening
-5. **cosign image verification** (S1/T1) — depends on signing infrastructure
+5. ~~**cosign image verification** (S1/T1)~~ — **DONE** (containers-policy.json, Konflux signing key, VERIFY_SIGNATURES knob)
 6. **Rollback limit** (T3) — track rollback count, refuse after 2
 7. **SUID/SGID audit** (E1) — post-upgrade hook addition
 

@@ -27,6 +27,7 @@ MIN_HEALTHY_REPLICAS=1
 AUTO_REBOOT=true
 REBOOT_DELAY=60
 PRE_UPDATE_HOOK=""
+VERIFY_SIGNATURES=true
 
 if [[ -f "$CONF" ]]; then
     # shellcheck disable=SC1090
@@ -96,6 +97,23 @@ exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
     log "Another update is already running"
     exit 0
+fi
+
+# ── Signature verification policy ─────────────────────────────────
+POLICY_FILE="/etc/containers/policy.json"
+POLICY_PERMISSIVE='{"default":[{"type":"insecureAcceptAnything"}]}'
+
+if [[ "$VERIFY_SIGNATURES" != "true" ]]; then
+    log "WARNING: image signature verification disabled (VERIFY_SIGNATURES=false)"
+    echo "$POLICY_PERMISSIVE" > "$POLICY_FILE.tmp"
+    RESTORE_POLICY="$POLICY_FILE"
+    cp "$POLICY_FILE" "$POLICY_FILE.bak" 2>/dev/null || true
+    mv "$POLICY_FILE.tmp" "$POLICY_FILE"
+    trap 'mv "$POLICY_FILE.bak" "$POLICY_FILE" 2>/dev/null || true' EXIT
+elif [[ ! -f "$POLICY_FILE" ]]; then
+    log "WARNING: $POLICY_FILE not found — signature verification not enforced"
+elif [[ ! -f /etc/pki/cosign/cosign.pub ]]; then
+    log "WARNING: /etc/pki/cosign/cosign.pub not found — signature verification may fail"
 fi
 
 # ── Check for updates ─────────────────────────────────────────────

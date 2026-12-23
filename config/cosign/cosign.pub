@@ -1,0 +1,5 @@
+-----BEGIN PUBLIC KEY-----
+PLACEHOLDER — replace with your Konflux tenant signing key.
+Fetch via: cosign public-key --key k8s://tekton-chains/signing-secrets
+Or from Red Hat's TUF root for production RHEL images.
+-----END PUBLIC KEY-----
