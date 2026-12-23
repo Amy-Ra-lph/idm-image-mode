@@ -48,6 +48,9 @@ COPY config/idm-bootc-update.service /etc/systemd/system/idm-bootc-update.servic
 COPY config/idm-bootc-update.timer /etc/systemd/system/idm-bootc-update.timer
 COPY config/update-policy.conf.example /etc/idm-image-mode/update-policy.conf.example
 
+# Persistent journald — appliance must retain logs across reboots
+COPY config/journald-persistent.conf /etc/systemd/journald.conf.d/idm-persistent.conf
+
 COPY config/85-idm-image-mode.preset /usr/lib/systemd/system-preset/85-idm-image-mode.preset
 
 # Redirect FreeIPA's /usr writes to /var — bootc makes /usr read-only (ostree)
