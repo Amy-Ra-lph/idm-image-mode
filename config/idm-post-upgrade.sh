@@ -9,7 +9,16 @@ set -euo pipefail
 
 STAMP_FILE="/var/lib/idm-image-mode/.image-version"
 BACKUP_BASE="/var/lib/idm-image-mode/backups"
+BREAKER_FILE="/var/lib/idm-image-mode/.upgrade-failures"
+CONF="/etc/idm-image-mode/update-policy.conf"
 CURRENT_VERSION=$(rpm -q freeipa-server 2>/dev/null || echo "unknown")
+MAX_BACKUPS=3
+POST_ROLLBACK_HOOK=""
+
+if [[ -f "$CONF" ]]; then
+    # shellcheck disable=SC1090
+    source "$CONF"
+fi
 
 HOOKS_DIR="/usr/local/lib/idm-image-mode/post-upgrade.d"
 
@@ -124,16 +133,43 @@ if [[ -f "$STAMP_FILE" ]]; then
         log "Running ipa-server-upgrade"
         if ipa-server-upgrade; then
             echo "$CURRENT_VERSION" > "$STAMP_FILE"
+            rm -f "$BREAKER_FILE"
             log "Upgrade successful"
+
+            # Rotate backups — keep last MAX_BACKUPS
+            BACKUP_COUNT=$(find "$BACKUP_BASE" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+            if [[ "$BACKUP_COUNT" -gt "$MAX_BACKUPS" ]]; then
+                find "$BACKUP_BASE" -mindepth 1 -maxdepth 1 -type d | sort | head -n "$((BACKUP_COUNT - MAX_BACKUPS))" \
+                    | while IFS= read -r old; do
+                        log "Rotating old backup: $(basename "$old")"
+                        rm -rf "$old"
+                    done
+            fi
+
             run_post_upgrade_hooks
         else
             UPGRADE_RC=$?
             log "Upgrade FAILED (rc=$UPGRADE_RC)"
 
+            # Increment circuit breaker
+            FAIL_COUNT=0
+            [[ -f "$BREAKER_FILE" ]] && FAIL_COUNT=$(cat "$BREAKER_FILE" 2>/dev/null || echo "0")
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            echo "$FAIL_COUNT" > "$BREAKER_FILE"
+            log "Consecutive upgrade failures: $FAIL_COUNT"
+
             if command -v bootc &>/dev/null; then
                 log "Auto-rollback: reverting to previous image"
                 if bootc rollback 2>&1 | while IFS= read -r line; do log "  $line"; done; then
                     log "Rollback staged. Rebooting in 30s..."
+
+                    # Notify admin of rollback
+                    if [[ -n "$POST_ROLLBACK_HOOK" && -x "$POST_ROLLBACK_HOOK" ]]; then
+                        log "Running post-rollback hook: $POST_ROLLBACK_HOOK"
+                        "$POST_ROLLBACK_HOOK" "$PREV_VERSION" "$CURRENT_VERSION" "$UPGRADE_RC" 2>&1 \
+                            | while IFS= read -r line; do log "  $line"; done || true
+                    fi
+
                     sleep 30
                     systemctl reboot
                 else

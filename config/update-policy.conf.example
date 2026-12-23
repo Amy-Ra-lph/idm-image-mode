@@ -30,4 +30,14 @@ REBOOT_DELAY=60
 
 # Optional script to run before staging the update. If it exits
 # non-zero, the update is deferred to the next timer tick.
+# Must be under /usr/ or /etc/idm-image-mode/ (security restriction).
 # PRE_UPDATE_HOOK=/usr/local/lib/idm-image-mode/pre-update-custom.sh
+
+# Optional script to run when auto-rollback occurs. Receives three
+# arguments: previous_version, failed_version, exit_code.
+# Use for alerting (webhook, email, monitoring integration).
+# POST_ROLLBACK_HOOK=/usr/local/lib/idm-image-mode/notify-rollback.sh
+
+# Maximum number of backups to retain in /var/lib/idm-image-mode/backups/.
+# Oldest are removed first after a successful upgrade. Default: 3.
+# MAX_BACKUPS=3

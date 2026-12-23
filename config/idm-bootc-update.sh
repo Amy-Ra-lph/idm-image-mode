@@ -13,6 +13,8 @@ set -euo pipefail
 CONF="/etc/idm-image-mode/update-policy.conf"
 STAMP_DIR="/var/lib/idm-image-mode"
 LOCK_FILE="/run/idm-bootc-update.lock"
+BREAKER_FILE="$STAMP_DIR/.upgrade-failures"
+MAX_CONSECUTIVE_FAILURES=2
 
 log() { logger -t idm-bootc-update "$*"; echo "idm-bootc-update: $*"; }
 
@@ -42,8 +44,22 @@ for arg in "$@"; do
     case "$arg" in
         --check) MODE="check" ;;
         --force) MODE="force" ;;
+        --reset-breaker)
+            rm -f "$BREAKER_FILE"
+            log "Circuit breaker reset"
+            exit 0
+            ;;
     esac
 done
+
+# ── Circuit breaker ───────────────────────────────────────────────
+if [[ "$MODE" != "force" && -f "$BREAKER_FILE" ]]; then
+    FAIL_COUNT=$(cat "$BREAKER_FILE" 2>/dev/null || echo "0")
+    if [[ "$FAIL_COUNT" -ge "$MAX_CONSECUTIVE_FAILURES" ]]; then
+        log "CRITICAL: circuit breaker tripped ($FAIL_COUNT consecutive upgrade failures). Run: idm-bootc-update --reset-breaker"
+        exit 1
+    fi
+fi
 
 # ── Day-of-week check ──────────────────────────────────────────────
 if [[ "$MODE" == "auto" && -n "$UPDATE_DAYS" ]]; then
@@ -161,12 +177,24 @@ if [[ "$REPLICATION_GATE" == "true" && "$MODE" != "force" ]]; then
 fi
 
 # ── Pre-update hook ───────────────────────────────────────────────
-if [[ -n "$PRE_UPDATE_HOOK" && -x "$PRE_UPDATE_HOOK" ]]; then
-    log "Running pre-update hook: $PRE_UPDATE_HOOK"
-    if ! "$PRE_UPDATE_HOOK"; then
-        log "Pre-update hook failed, deferring update"
-        exit 1
-    fi
+if [[ -n "$PRE_UPDATE_HOOK" ]]; then
+    case "$PRE_UPDATE_HOOK" in
+        /usr/*|/etc/idm-image-mode/*)
+            if [[ -x "$PRE_UPDATE_HOOK" ]]; then
+                log "Running pre-update hook: $PRE_UPDATE_HOOK"
+                if ! "$PRE_UPDATE_HOOK"; then
+                    log "Pre-update hook failed, deferring update"
+                    exit 1
+                fi
+            else
+                log "WARNING: PRE_UPDATE_HOOK not executable: $PRE_UPDATE_HOOK"
+            fi
+            ;;
+        *)
+            log "SECURITY: PRE_UPDATE_HOOK rejected — must be under /usr/ or /etc/idm-image-mode/ (got: $PRE_UPDATE_HOOK)"
+            exit 1
+            ;;
+    esac
 fi
 
 # ── Stage and reboot ──────────────────────────────────────────────
@@ -176,6 +204,8 @@ if ! bootc upgrade 2>&1 | while IFS= read -r line; do log "  $line"; done; then
     exit 1
 fi
 
+# Reset circuit breaker on successful stage
+rm -f "$BREAKER_FILE"
 date -Iseconds > "$STAMP_DIR/.last-auto-update"
 
 if [[ "$AUTO_REBOOT" != "true" ]]; then
