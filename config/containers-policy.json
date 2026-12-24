@@ -6,7 +6,7 @@
     ],
     "transports": {
         "docker": {
-            "quay.io/redhat-prod/": [
+            "quay.io/redhat-prod": [
                 {
                     "type": "sigstoreSigned",
                     "keyPath": "/etc/pki/cosign/cosign.pub",
